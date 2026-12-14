@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Classifier Tuning Dashboard</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <h1>Classifier Tuning Dashboard</h1>
+    <p class="subtitle">Tune hyperparameters of the hand-written models (powered by <code>classifcation_algo_perf.py</code>) and compare train vs test performance.</p>
+  </header>
+
+  <div class="layout">
+    <aside class="controls" aria-label="Training controls">
+      <form id="train-form">
+        <fieldset>
+          <legend>Model</legend>
+          <label>Algorithm
+            <select id="model"></select>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Hyperparameters</legend>
+          <div id="hyperparams"></div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Data</legend>
+          <label>Dataset
+            <select id="dataset"></select>
+          </label>
+
+          <div id="synthetic-fields" class="conditional-fields" hidden>
+            <label>Samples per class
+              <input type="number" id="n-samples" value="50" min="5" max="1000" step="1" />
+            </label>
+            <label>Class separation
+              <input type="number" id="separation" value="4" min="0" max="20" step="any" />
+            </label>
+            <label>Noise (std dev)
+              <input type="number" id="noise" value="1" min="0.01" max="10" step="any" />
+            </label>
+          </div>
+
+          <div id="csv-fields" class="conditional-fields" hidden>
+            <label>CSV file
+              <input type="file" id="csv-file" accept=".csv" />
+            </label>
+            <p class="hint">Last column is treated as the (binary) label; the rest as features. First row may be a header.</p>
+          </div>
+
+          <label>Test split — <span id="test-split-value">25%</span>
+            <input type="range" id="test-split" min="10" max="50" step="5" value="25" />
+          </label>
+
+          <label class="checkbox-label" id="standardize-label" hidden>
+            <input type="checkbox" id="standardize" checked />
+            Standardize features
+          </label>
+        </fieldset>
+
+        <button type="submit" id="train-button" class="primary-button">Train model</button>
+        <button type="button" id="compare-button" class="secondary-button compare-button">Train all models &amp; compare</button>
+        <p class="hint">Compare trains every model on this dataset, each with the hyperparameters you last set for it (defaults otherwise).</p>
+      </form>
+
+      <form id="cv-form" class="sweep-form">
+        <fieldset>
+          <legend>Cross-validation</legend>
+          <p class="hint">Splits all rows into K folds; each fold is held out once for validation while the model trains on the rest. The mean ± std shows how stable a model's accuracy is.</p>
+          <label>Folds (K)
+            <input type="number" id="cv-folds" value="5" min="2" step="1" required />
+          </label>
+        </fieldset>
+        <button type="submit" id="cv-button" class="secondary-button">Cross-validate this model</button>
+        <button type="button" id="cv-all-button" class="secondary-button compare-button">Cross-validate all models</button>
+      </form>
+
+      <form id="sweep-form" class="sweep-form">
+        <fieldset>
+          <legend>Hyperparameter sweep</legend>
+          <p class="hint">Trains the model once per value of one hyperparameter (the others use the values above) and plots train vs test accuracy.</p>
+          <label>Sweep
+            <select id="sweep-param"></select>
+          </label>
+          <div id="sweep-range" class="conditional-fields">
+            <label>From
+              <input type="number" id="sweep-from" step="any" />
+            </label>
+            <label>To
+              <input type="number" id="sweep-to" step="any" />
+            </label>
+            <label>Points
+              <input type="number" id="sweep-steps" value="8" min="2" max="20" step="1" />
+            </label>
+            <label>Spacing
+              <select id="sweep-scale">
+                <option value="linear">Linear</option>
+                <option value="log">Logarithmic</option>
+              </select>
+            </label>
+          </div>
+        </fieldset>
+        <button type="submit" id="sweep-button" class="secondary-button">Run sweep</button>
+      </form>
+
+      <p id="error-banner" class="error-banner" hidden></p>
+    </aside>
+
+    <main class="results">
+      <section class="chart-card" id="compare-card" hidden>
+        <div class="chart-header">
+          <h2>Model comparison</h2>
+          <ul class="legend" id="compare-legend"></ul>
+        </div>
+        <p class="compare-summary" id="compare-summary"></p>
+        <div class="chart-wrap">
+          <svg id="compare-chart" class="chart" viewBox="0 0 640 260" preserveAspectRatio="none"></svg>
+          <div class="tooltip" id="compare-tooltip" hidden></div>
+        </div>
+        <div class="tables sweep-table-wrap">
+          <table id="compare-table"></table>
+        </div>
+        <p class="hint">Ranked by test accuracy (ties broken by F1). Gap = train − test accuracy; a large gap means overfitting. Click a row to inspect that model.</p>
+      </section>
+
+      <section class="chart-card" id="cv-card" hidden>
+        <div class="chart-header">
+          <h2 id="cv-title">Cross-validation</h2>
+          <ul class="legend" id="cv-legend"></ul>
+        </div>
+        <p class="compare-summary" id="cv-summary"></p>
+        <div class="chart-wrap">
+          <svg id="cv-chart" class="chart" viewBox="0 0 640 260" preserveAspectRatio="none"></svg>
+          <div class="tooltip" id="cv-tooltip" hidden></div>
+        </div>
+        <div class="tables sweep-table-wrap">
+          <table id="cv-table"></table>
+        </div>
+        <p class="hint" id="cv-hint"></p>
+      </section>
+
+      <h2 class="detail-title" id="detail-title" hidden></h2>
+
+      <section class="stat-row" aria-label="Final metrics">
+        <div class="stat-tile">
+          <span class="stat-label">Train accuracy</span>
+          <span class="stat-value" id="stat-train-acc">–</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Test accuracy</span>
+          <span class="stat-value" id="stat-test-acc">–</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Final train loss</span>
+          <span class="stat-value" id="stat-train-loss">–</span>
+        </div>
+        <div class="stat-tile">
+          <span class="stat-label">Final test loss</span>
+          <span class="stat-value" id="stat-test-loss">–</span>
+        </div>
+      </section>
+
+      <section class="table-card" id="metrics-card" hidden>
+        <h2>Metrics</h2>
+        <div class="tables">
+          <table id="metrics-table">
+            <thead><tr><th scope="col"></th><th scope="col">Accuracy</th><th scope="col">Precision</th><th scope="col">Recall</th><th scope="col">F1</th><th scope="col">ROC-AUC</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Train</th><td id="m-train-accuracy">–</td><td id="m-train-precision">–</td><td id="m-train-recall">–</td><td id="m-train-f1">–</td><td id="m-train-roc_auc">–</td></tr>
+              <tr><th scope="row">Test</th><td id="m-test-accuracy">–</td><td id="m-test-precision">–</td><td id="m-test-recall">–</td><td id="m-test-f1">–</td><td id="m-test-roc_auc">–</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="hint" id="run-summary"></p>
+      </section>
+
+      <section class="note-card" id="no-history-note" hidden>
+        <h2>No loss curve for this model</h2>
+        <p class="hint">Loss and accuracy per epoch only exist for models trained iteratively (logistic regression, SVM). Use the hyperparameter sweep to see how train and test accuracy change with this model's settings.</p>
+      </section>
+
+      <section class="chart-card" id="loss-card" hidden>
+        <div class="chart-header">
+          <h2 id="loss-title">Loss</h2>
+          <ul class="legend" id="loss-legend"></ul>
+        </div>
+        <div class="chart-wrap">
+          <svg id="loss-chart" class="chart" viewBox="0 0 640 260" preserveAspectRatio="none"></svg>
+          <div class="tooltip" id="loss-tooltip" hidden></div>
+        </div>
+      </section>
+
+      <section class="chart-card" id="acc-card" hidden>
+        <div class="chart-header">
+          <h2>Accuracy per epoch</h2>
+          <ul class="legend" id="acc-legend"></ul>
+        </div>
+        <div class="chart-wrap">
+          <svg id="acc-chart" class="chart" viewBox="0 0 640 260" preserveAspectRatio="none"></svg>
+          <div class="tooltip" id="acc-tooltip" hidden></div>
+        </div>
+      </section>
+
+      <section class="chart-card" id="params-card" hidden>
+        <div class="chart-header">
+          <h2>Weights &amp; bias</h2>
+          <ul class="legend" id="params-legend"></ul>
+        </div>
+        <div class="chart-wrap">
+          <svg id="params-chart" class="chart" viewBox="0 0 640 260" preserveAspectRatio="none"></svg>
+          <div class="tooltip" id="params-tooltip" hidden></div>
+        </div>
+      </section>
+
+      <section class="chart-card" id="sweep-card" hidden>
+        <div class="chart-header">
+          <h2 id="sweep-title">Hyperparameter sweep</h2>
+          <ul class="legend" id="sweep-legend"></ul>
+        </div>
+        <div class="chart-wrap">
+          <svg id="sweep-chart" class="chart" viewBox="0 0 640 260" preserveAspectRatio="none"></svg>
+          <div class="tooltip" id="sweep-tooltip" hidden></div>
+        </div>
+        <div class="tables sweep-table-wrap">
+          <table id="sweep-table"></table>
+        </div>
+      </section>
+
+      <section class="scrubber-card" id="scrubber-card" hidden>
+        <h2>Inspect an epoch</h2>
+        <input type="range" id="epoch-scrubber" min="1" max="1" value="1" disabled />
+        <div class="scrubber-stats">
+          <div class="stat-tile small"><span class="stat-label">Epoch</span><span class="stat-value" id="scrub-epoch">–</span></div>
+          <div class="stat-tile small"><span class="stat-label">Train loss</span><span class="stat-value" id="scrub-train-loss">–</span></div>
+          <div class="stat-tile small"><span class="stat-label">Test loss</span><span class="stat-value" id="scrub-test-loss">–</span></div>
+          <div class="stat-tile small"><span class="stat-label">Train accuracy</span><span class="stat-value" id="scrub-train-acc">–</span></div>
+          <div class="stat-tile small"><span class="stat-label">Test accuracy</span><span class="stat-value" id="scrub-test-acc">–</span></div>
+          <div class="stat-tile small" id="scrub-bias-tile"><span class="stat-label">Bias</span><span class="stat-value" id="scrub-bias">–</span></div>
+        </div>
+      </section>
+
+      <section class="table-card" id="confusion-card" hidden>
+        <h2>Confusion matrix</h2>
+        <div class="tables">
+          <table>
+            <caption>Train</caption>
+            <thead><tr><th scope="col"></th><th scope="col">Pred 0</th><th scope="col">Pred 1</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Actual 0</th><td id="cm-train-tn">–</td><td id="cm-train-fp">–</td></tr>
+              <tr><th scope="row">Actual 1</th><td id="cm-train-fn">–</td><td id="cm-train-tp">–</td></tr>
+            </tbody>
+          </table>
+          <table>
+            <caption>Test</caption>
+            <thead><tr><th scope="col"></th><th scope="col">Pred 0</th><th scope="col">Pred 1</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Actual 0</th><td id="cm-test-tn">–</td><td id="cm-test-fp">–</td></tr>
+              <tr><th scope="row">Actual 1</th><td id="cm-test-fn">–</td><td id="cm-test-tp">–</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

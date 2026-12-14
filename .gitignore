@@ -1,1 +1,35 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Environment variables
 .env
+.env.*
+
+# Jupyter
+.ipynb_checkpoints/
+
+# ChromaDB / Vector databases
+chroma_db/
+chroma/
+*.sqlite3
+
+# Generated data and artifacts
+data/
+artifacts/
+outputs/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
